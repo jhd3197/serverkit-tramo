@@ -838,6 +838,25 @@ def test_hooks_passthrough_does_not_follow_redirects(tramo_client, engine):
     assert r.status_code == 302 and engine == ['/hooks/moved']
 
 
+def test_hooks_passthrough_tells_strangers_nothing_about_the_host(
+        tramo_client, engine, app, monkeypatch):
+    """The install error is raw Docker output; the connection error names the
+    engine's local port."""
+    def refuse(*args, **kwargs):
+        raise bp_mod.requests.ConnectionError('127.0.0.1:8377 refused')
+    monkeypatch.setattr(bp_mod.requests, 'request', refuse)
+    unreachable = tramo_client.post('/api/v1/tramo/hooks/x')
+    assert unreachable.status_code == 502
+    assert '127.0.0.1' not in unreachable.get_data(as_text=True)
+
+    _mk_plugin_row()
+    TramoHostService.set_install_progress('failed', 'docker: mounts denied: /srv/x')
+    monkeypatch.setattr(bp_mod.TramoHostService, 'is_installed', classmethod(lambda cls: False))
+    missing = tramo_client.post('/api/v1/tramo/hooks/x')
+    assert missing.status_code == 503
+    assert '/srv/x' not in missing.get_data(as_text=True)
+
+
 def test_hooks_passthrough_keeps_nested_and_encoded_paths(tramo_client, engine):
     tramo_client.post('/api/v1/tramo/hooks/shop/new%20order:v1')
     assert engine == ['/hooks/shop/new%20order:v1']

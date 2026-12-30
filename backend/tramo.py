@@ -43,6 +43,7 @@ _HOP_HEADERS = {'content-length', 'transfer-encoding', 'connection',
 # keeps gateway codes -- its callers are external services that retry on them.
 _ENGINE_NOT_READY = 409
 _ENGINE_FAILED = 424
+_HOOKS_DOWN = 'Webhooks are not available right now'
 
 
 def _installed_or_error():
@@ -392,10 +393,11 @@ def hooks_passthrough(subpath):
     Intentionally has NO auth decorator: external services POST here through the
     panel's public domain to fire a ``webhook-trigger`` node. The container is
     loopback-only, so this is the only way in; per-trigger HMAC (configured on
-    the node) authenticates the payload.
+    the node) authenticates the payload. The caller is a stranger, so failures
+    say nothing about the host.
     """
     if not TramoHostService.is_installed():
-        return jsonify({'error': TramoHostService.not_installed_message()}), 503
+        return jsonify({'error': _HOOKS_DOWN}), 503
 
     path = _hook_path(subpath)
     if not path:
@@ -414,7 +416,8 @@ def hooks_passthrough(subpath):
             allow_redirects=False,  # a redirect is the caller's to follow
         )
     except requests.RequestException as e:
-        return jsonify({'error': f'Automations engine unreachable: {e}'}), 502
+        logger.warning('tramo: webhook could not reach the engine: %s', e)
+        return jsonify({'error': _HOOKS_DOWN}), 502
 
     resp_headers = [(k, v) for k, v in upstream.headers.items()
                     if k.lower() not in _HOP_HEADERS]
