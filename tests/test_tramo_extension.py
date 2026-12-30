@@ -843,6 +843,39 @@ def test_hooks_passthrough_keeps_nested_and_encoded_paths(tramo_client, engine):
     assert engine == ['/hooks/shop/new%20order:v1']
 
 
+@pytest.mark.parametrize('role', ['viewer', 'developer'])
+def test_automations_are_for_admins(tramo_client, app, monkeypatch, role):
+    """A workflow document holds what was typed into its nodes: webhook secrets,
+    tokens, addresses. Runs and approvals carry the data that passed through."""
+    from app import db
+    from factories import headers_for, make_user
+    WorkflowStore.create('flow', doc={'nodes': [{'config': {'secret': 'hmac-key'}}]})
+    run_sync_mod.upsert_run({'id': 'r1', 'workflowId': 'flow'})
+    _run_setup(monkeypatch, {'success': True, 'data': []})
+    paths = ['/workflows', '/workflows/flow', '/runs', '/runs/r1', '/approvals', '/settings']
+
+    def statuses(user):
+        headers = headers_for(user)
+        return {tramo_client.get(f'/api/v1/tramo{p}', headers=headers).status_code for p in paths}
+
+    assert statuses(make_user(db, role=role)) == {403}
+    assert statuses(make_user(db, role='admin')) == {200}
+
+
+def test_engine_status_hides_raw_errors_from_others(tramo_client, app, monkeypatch):
+    from app import db
+    from factories import headers_for, make_user
+    monkeypatch.setattr(bp_mod.TramoHostService, 'get_status', classmethod(lambda cls: {
+        'state': 'install_failed', 'install_error': 'docker: /srv/x', 'health_error': 'boom'}))
+
+    def status(role):
+        return tramo_client.get('/api/v1/tramo/host/status',
+                                headers=headers_for(make_user(db, role=role))).get_json()
+
+    assert status('viewer') == {'state': 'install_failed'}
+    assert status('admin')['install_error'] == 'docker: /srv/x'
+
+
 def test_starter_templates_route(tramo_client, auth_headers):
     r = tramo_client.get('/api/v1/tramo/templates', headers=auth_headers)
     ids = [t['id'] for t in r.get_json()['templates']]

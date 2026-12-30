@@ -5,8 +5,10 @@ layer over the extension services -- all Docker, tramo-API, and DB work happens
 in :mod:`host_service`, :mod:`workflow_store`, :mod:`run_sync`, and
 :mod:`events_bridge`.
 
-Auth split (same as serverkit-mail / serverkit-k8s): reads need viewer, mutations
-need admin. The ONE exception is the inbound-webhook passthrough
+Auth split: automations act on the whole panel and their documents hold
+credentials (webhook secrets, tokens typed into a node), so reading or changing
+them needs admin. Other accounts only see the starter templates and whether the
+engine runs. The ONE exception is the inbound-webhook passthrough
 (``/hooks/<path>``) which is intentionally auth-exempt so external services can
 POST to a workflow's ``webhook-trigger`` node through the panel's public domain;
 per-trigger HMAC (tramo native) covers spoofing and the container stays
@@ -19,7 +21,7 @@ from urllib.parse import quote
 import requests
 from flask import Blueprint, jsonify, request, Response
 
-from app.middleware.rbac import admin_required, viewer_required
+from app.middleware.rbac import admin_required, get_current_user, viewer_required
 
 from .host_service import TramoHostService, RUN_TIMEOUT
 from .workflow_store import WorkflowStore
@@ -52,13 +54,13 @@ def _installed_or_error():
 # ── Workflows CRUD ──
 
 @tramo_bp.route('/workflows', methods=['GET'])
-@viewer_required
+@admin_required
 def list_workflows():
     return jsonify({'workflows': WorkflowStore.list_workflows()}), 200
 
 
 @tramo_bp.route('/workflows/<slug>', methods=['GET'])
-@viewer_required
+@admin_required
 def get_workflow(slug):
     wf = WorkflowStore.get(slug)
     if not wf:
@@ -183,7 +185,7 @@ def run_workflow(slug):
 
 
 @tramo_bp.route('/runs', methods=['GET'])
-@viewer_required
+@admin_required
 def list_runs():
     q = TramoRun.query
     slug = request.args.get('workflow')
@@ -201,7 +203,7 @@ def list_runs():
 
 
 @tramo_bp.route('/runs/<run_id>', methods=['GET'])
-@viewer_required
+@admin_required
 def get_run(run_id):
     row = TramoRun.query.filter_by(run_id=run_id).first()
     if not row:
@@ -227,7 +229,7 @@ def replay_run(run_id):
 
 
 @tramo_bp.route('/approvals', methods=['GET'])
-@viewer_required
+@admin_required
 def list_approvals():
     guard = _installed_or_error()
     if guard:
@@ -258,7 +260,12 @@ def approve_run(run_id):
 @tramo_bp.route('/host/status', methods=['GET'])
 @viewer_required
 def host_status():
-    return jsonify(TramoHostService.get_status()), 200
+    status = TramoHostService.get_status()
+    if not get_current_user().is_admin:
+        # Raw Docker and engine output.
+        status.pop('install_error', None)
+        status.pop('health_error', None)
+    return jsonify(status), 200
 
 
 @tramo_bp.route('/host/install', methods=['POST'])
@@ -300,7 +307,7 @@ def host_control(action):
 # ── Settings ──
 
 @tramo_bp.route('/settings', methods=['GET'])
-@viewer_required
+@admin_required
 def get_settings():
     return jsonify({
         'host_port': TramoHostService.host_port(),

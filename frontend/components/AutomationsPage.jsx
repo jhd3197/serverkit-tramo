@@ -14,6 +14,7 @@ import {
 import { DataTable, PageTopbar, Pill, api, useFormat, useNavigate, useParams, useToast } from 'serverkit-sdk';
 import { Button, Input, Label, Modal, ConfirmDialog, EmptyState } from './primitives.jsx';
 import { useTranslation } from 'serverkit-sdk';
+import AdminsOnly from './AdminsOnly.jsx';
 
 // Route-driven tabs (manifest maps /automations and /automations/:tab here).
 const TABS = [
@@ -98,7 +99,9 @@ const formatDuration = (start, finish) => {
     return `${(ms / 1000).toFixed(1)}s`;
 };
 
-const AutomationsPage = () => {
+const AutomationsPage = () => <AdminsOnly><Automations /></AdminsOnly>;
+
+const Automations = () => {
     const { t } = useTranslation();
     const { formatDateTime } = useFormat();
     const toast = useToast();
