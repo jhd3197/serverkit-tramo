@@ -3,6 +3,7 @@ import { ArrowLeft, Play, Rocket, Check, AlertCircle, Loader2 } from 'lucide-rea
 import { api, Pill, useToast, useParams, useNavigate } from 'serverkit-sdk';
 import { Button, EmptyState } from './primitives.jsx';
 import { useTranslation } from 'serverkit-sdk';
+import AdminsOnly from './AdminsOnly.jsx';
 
 // The tramo editor is the heavy chunk (canvas engine + 21 integration packs +
 // tramo/styles.css). Lazy-load it so it never lands in the panel entry bundle.
@@ -24,7 +25,9 @@ const SaveIndicator = ({ state }) => {
     return <span className="tramo-save tramo-save--idle">{t('tramo.automationEditorPage.allChangesSaved', 'All changes saved')}</span>;
 };
 
-const AutomationEditorPage = () => {
+const AutomationEditorPage = () => <AdminsOnly><AutomationEditor /></AdminsOnly>;
+
+const AutomationEditor = () => {
     const { t } = useTranslation();
     const { slug } = useParams();
     const navigate = useNavigate();
