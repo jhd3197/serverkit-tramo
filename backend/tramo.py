@@ -14,6 +14,7 @@ loopback-only. The plugin-disabled 503 guard (attached by plugin_service) still
 runs on every route including the passthrough.
 """
 import logging
+from urllib.parse import quote
 
 import requests
 from flask import Blueprint, jsonify, request, Response
@@ -363,6 +364,19 @@ def legacy_workflows():
 
 # ── Inbound webhook passthrough (AUTH-EXEMPT) ──
 
+def _hook_path(subpath):
+    """``/hooks/<subpath>`` for the engine, or None when it would leave /hooks.
+
+    The engine also listens outside it: its own API, and ``/sk/events``, where it
+    takes the panel's events on trust because only this host can reach it. The
+    path is quoted again because it arrives decoded, and a second round of
+    decoding further on would turn ``%2e%2e`` into ``..``.
+    """
+    if any(part in ('.', '..') for part in subpath.split('/')):
+        return None
+    return '/hooks/' + quote(subpath, safe="/!$&'()*+,:;=@~")
+
+
 @tramo_bp.route('/hooks/<path:subpath>',
                 methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 def hooks_passthrough(subpath):
@@ -376,7 +390,11 @@ def hooks_passthrough(subpath):
     if not TramoHostService.is_installed():
         return jsonify({'error': TramoHostService.not_installed_message()}), 503
 
-    target = f'http://127.0.0.1:{TramoHostService.host_port()}/hooks/{subpath}'
+    path = _hook_path(subpath)
+    if not path:
+        return jsonify({'error': 'Not found'}), 404
+
+    target = f'http://127.0.0.1:{TramoHostService.host_port()}{path}'
     fwd_headers = {k: v for k, v in request.headers
                    if k.lower() not in _HOP_HEADERS}
     try:
@@ -386,6 +404,7 @@ def hooks_passthrough(subpath):
             data=request.get_data(),
             headers=fwd_headers,
             timeout=30,
+            allow_redirects=False,  # a redirect is the caller's to follow
         )
     except requests.RequestException as e:
         return jsonify({'error': f'Automations engine unreachable: {e}'}), 502

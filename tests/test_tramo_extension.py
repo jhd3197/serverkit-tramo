@@ -787,6 +787,62 @@ def test_hooks_passthrough_is_auth_exempt_and_forwards(tramo_client, monkeypatch
     assert captured['data'] == b'{"a":1}'
 
 
+@pytest.fixture
+def engine(monkeypatch):
+    """A stand-in engine on a real port: what matters is the path that arrives
+    after requests has had its way with the URL."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get('Content-Length') or 0))
+            seen.append(self.path)
+            self.send_response(302 if self.path == '/hooks/moved' else 200)
+            if self.path == '/hooks/moved':
+                self.send_header('Location', '/sk/events')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+
+        do_GET = do_POST
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(bp_mod.TramoHostService, 'is_installed', classmethod(lambda cls: True))
+    monkeypatch.setattr(bp_mod.TramoHostService, 'host_port',
+                        classmethod(lambda cls: server.server_port))
+    yield seen
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize('path', [
+    '../sk/events', '%2e%2e/sk/events', '..%2fsk%2fevents', '%252e%252e/sk/events',
+    'x/../../sk/events', '../api/runs',
+])
+def test_hooks_passthrough_never_leaves_hooks(tramo_client, engine, path):
+    """Panel events are taken on trust at /sk/events, so a stranger who reaches
+    it can start any automation that reacts to one."""
+    from urllib.parse import unquote
+    tramo_client.post(f'/api/v1/tramo/hooks/{path}', json={'event': 'backup.failed'})
+    assert all(p.startswith('/hooks/') and '..' not in unquote(p).split('/') for p in engine)
+
+
+def test_hooks_passthrough_does_not_follow_redirects(tramo_client, engine):
+    r = tramo_client.get('/api/v1/tramo/hooks/moved')
+    assert r.status_code == 302 and engine == ['/hooks/moved']
+
+
+def test_hooks_passthrough_keeps_nested_and_encoded_paths(tramo_client, engine):
+    tramo_client.post('/api/v1/tramo/hooks/shop/new%20order:v1')
+    assert engine == ['/hooks/shop/new%20order:v1']
+
+
 def test_starter_templates_route(tramo_client, auth_headers):
     r = tramo_client.get('/api/v1/tramo/templates', headers=auth_headers)
     ids = [t['id'] for t in r.get_json()['templates']]
